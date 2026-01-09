@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Auction · Design Mock</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <div class="container">
+        <div class="row">
+          <a class="brand" href="#" aria-label="Auction home">
+            <div class="logo">A</div>
+            <div class="brand-title">
+              <div class="name">Auction</div>
+              <div class="pagehint">Fintech / marketplace UI · Landing</div>
+            </div>
+          </a>
+
+          <div class="nav-actions">
+            <div class="pill" role="status" aria-label="Realtime status">
+              <span class="dot" aria-hidden="true"></span>
+              Realtime: <span style="color: rgba(167,243,208,0.92);">online</span>
+              <span style="color: rgba(255,255,255,0.42);">· 18ms</span>
+            </div>
+            <button class="btn small" type="button">Войти</button>
+            <button class="btn primary small" type="button">Участвовать</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- HERO -->
+      <section class="section">
+        <div class="hero">
+          <div class="card pad-lg">
+            <div class="kicker">
+              <span class="tag"><span class="spark"></span> Real-time auctions</span>
+              <span class="tag"><span class="spark"></span> Marketplace UX</span>
+              <span class="tag"><span class="spark"></span> Ready for FastAPI</span>
+            </div>
+
+            <h1 class="h-title" style="margin-top: 14px;">
+              Онлайн-аукционы с минималистичным UI и высокой частотой обновлений
+            </h1>
+
+            <p class="lead">
+              Auction — дизайн в стиле fintech: нейтральная палитра, акценты для ставок и статусов,
+              быстрый просмотр таймера и активности. Макет без backend-логики.
+            </p>
+
+            <div class="cta">
+              <button class="btn primary" type="button">Участвовать в аукционе</button>
+              <button class="btn" type="button">Создать аккаунт</button>
+              <button class="btn outline" type="button">О платформе</button>
+            </div>
+
+            <div class="stats">
+              <div class="stat">
+                <div class="k">Live-аукционы</div>
+                <div class="v">12</div>
+                <div class="s">активно сейчас</div>
+              </div>
+              <div class="stat">
+                <div class="k">Ставок (демо)</div>
+                <div class="v">318</div>
+                <div class="s">агрегировано</div>
+              </div>
+              <div class="stat">
+                <div class="k">Архитектура</div>
+                <div class="v">SPA</div>
+                <div class="s">без перезагрузок</div>
+              </div>
+            </div>
+          </div>
+
+          <aside class="grid">
+            <div class="card pad-lg">
+              <div class="panel-title">
+                <h3>Realtime панель</h3>
+                <span class="badge live">online</span>
+              </div>
+
+              <div class="kv">
+                <div class="kv-row">
+                  <div class="l">WebSocket</div>
+                  <div class="r">UI заглушка</div>
+                </div>
+                <div class="kv-row">
+                  <div class="l">Latency</div>
+                  <div class="r">18 ms</div>
+                </div>
+                <div class="kv-row">
+                  <div class="l">Обновления</div>
+                  <div class="r">высокая частота</div>
+                </div>
+              </div>
+
+              <p class="lead" style="margin-top: 14px; font-size: 13px; max-width: unset;">
+                Позже: Redis (state) + Kafka (events) + FastAPI (REST/WS).
+              </p>
+            </div>
+
+            <div class="card pad-lg">
+              <div class="panel-title">
+                <h3>Быстрые действия</h3>
+                <span class="badge">demo</span>
+              </div>
+              <div class="grid" style="margin-top: 12px;">
+                <button class="btn" type="button">Открыть лоты</button>
+                <button class="btn outline" type="button">Мой портфель</button>
+                <button class="btn outline" type="button">Админ-панель</button>
+              </div>
+              <div style="margin-top: 10px; color: var(--subtle); font-size: 12px;">
+                Состояния и роли подключим после интеграции с backend.
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- HOT LOTS -->
+      <section class="section">
+        <div class="section-head">
+          <div>
+            <h2>Горячие лоты</h2>
+            <p>Карточки лотов: изображение, текущая цена, таймер, количество ставок и статус.</p>
+          </div>
+          <a class="link" href="#">Смотреть все →</a>
+        </div>
+
+        <div class="lots" style="margin-top: 14px;">
+          <a class="card pad-md hover lot-card" href="#">
+            <div class="thumb"></div>
+            <div class="lot-top">
+              <h3 class="lot-title">Omega Speedmaster — коллекционное состояние</h3>
+              <span class="badge hot">HOT</span>
+            </div>
+            <div class="lot-meta">
+              <div>
+                <div class="subtle" style="font-size: 11px; color: var(--subtle);">Текущая ставка</div>
+                <div class="price">€ 980</div>
+              </div>
+              <div style="text-align:right;">
+                <div class="subtle" style="font-size: 11px; color: var(--subtle);">До конца</div>
+                <div class="timer ending">00:04:51</div>
+                <div class="subtle" style="font-size: 11px; color: var(--subtle); margin-top: 2px;">Ставок: 42</div>
+              </div>
+            </div>
+          </a>
+
+          <a class="card pad-md hover lot-card" href="#">
+            <div class="thumb"></div>
+            <div class="lot-top">
+              <h3 class="lot-title">MacBook Pro 16 (2023) — конфигурация Max</h3>
+              <span class="badge live">ACTIVE</span>
+            </div>
+            <div class="lot-meta">
+              <div>
+                <div class="subtle" style="font-size: 11px; color: var(--subtle);">Текущая ставка</div>
+                <div class="price">€ 1,420</div>
+              </div>
+              <div style="text-align:right;">
+                <div class="subtle" style="font-size: 11px; color: var(--subtle);">До конца</div>
+                <div class="timer">00:12:34</div>
+                <div class="subtle" style="font-size: 11px; color: var(--subtle); margin-top: 2px;">Ставок: 18</div>
+              </div>
+            </div>
+          </a>
+
+          <a class="card pad-md hover lot-card" href="#">
+            <div class="thumb"></div>
+            <div class="lot-top">
+              <h3 class="lot-title">Коллекционная монета: серебро 1oz (серия)</h3>
+              <span class="badge hot">HOT</span>
+            </div>
+            <div class="lot-meta">
+              <div>
+                <div class="subtle" style="font-size: 11px; color: var(--subtle);">Текущая ставка</div>
+                <div class="price">€ 165</div>
+              </div>
+              <div style="text-align:right;">
+                <div class="subtle" style="font-size: 11px; color: var(--subtle);">До конца</div>
+                <div class="timer ending">00:08:12</div>
+                <div class="subtle" style="font-size: 11px; color: var(--subtle); margin-top: 2px;">Ставок: 64</div>
+              </div>
+            </div>
+          </a>
+
+          <a class="card pad-md hover lot-card" href="#">
+            <div class="thumb"></div>
+            <div class="lot-top">
+              <h3 class="lot-title">Sony WH-1000XM5 — наушники премиум-класса</h3>
+              <span class="badge live">ACTIVE</span>
+            </div>
+            <div class="lot-meta">
+              <div>
+                <div class="subtle" style="font-size: 11px; color: var(--subtle);">Текущая ставка</div>
+                <div class="price">€ 260</div>
+              </div>
+              <div style="text-align:right;">
+                <div class="subtle" style="font-size: 11px; color: var(--subtle);">До конца</div>
+                <div class="timer">00:27:05</div>
+                <div class="subtle" style="font-size: 11px; color: var(--subtle); margin-top: 2px;">Ставок: 11</div>
+              </div>
+            </div>
+          </a>
+        </div>
+      </section>
+
+      <!-- VALUE PROPS -->
+      <section class="section">
+        <div class="props">
+          <div class="card pad-lg prop">
+            <h3>Прозрачные статусы</h3>
+            <p>ACTIVE/HOT/ENDED и портфельные статусы. Акценты только там, где это влияет на решение пользователя.</p>
+            <div style="margin-top: 14px; display:flex; gap: 8px; flex-wrap: wrap;">
+              <span class="badge live">ACTIVE</span>
+              <span class="badge hot">HOT</span>
+              <span class="badge ended">ENDED</span>
+            </div>
+          </div>
+
+          <div class="card pad-lg prop">
+            <h3>Real-time UX</h3>
+            <p>Лента ставок, уведомления о перебитии, таймеры окончания. UI рассчитан на частые обновления без визуального шума.</p>
+            <div style="margin-top: 14px; color: var(--subtle); font-size: 12px;">
+              Паттерны: optimistic updates, легкие анимации, стабильная типографика.
+            </div>
+          </div>
+
+          <div class="card pad-lg prop">
+            <h3>Готово под backend</h3>
+            <p>Фильтры и сортировки проектируются так, чтобы 1:1 лечь на FastAPI query-параметры и WebSocket события.</p>
+            <div style="margin-top: 14px; color: var(--subtle); font-size: 12px;">
+              Контракты: Lot DTO, Bid DTO, события ставок, статусы оплаты.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- HOW IT WORKS -->
+      <section class="section">
+        <div class="card pad-lg">
+          <div class="section-head">
+            <div>
+              <h2>Как это работает</h2>
+              <p>Путь пользователя: от выбора лота до оплаты выигрыша. Без лишних действий.</p>
+            </div>
+            <a class="link" href="#">Начать →</a>
+          </div>
+
+          <div class="steps" style="margin-top: 14px;">
+            <div class="step card pad-md" style="box-shadow:none;">
+              <div class="n">Шаг 1</div>
+              <div class="t">Выбираешь лот</div>
+              <p>Фильтры, сортировка, быстрый просмотр цены, ставок и таймера окончания.</p>
+            </div>
+
+            <div class="step card pad-md" style="box-shadow:none;">
+              <div class="n">Шаг 2</div>
+              <div class="t">Делаешь ставку</div>
+              <p>Валидация, мгновенный отклик UI, уведомления о перебитии и история ставок.</p>
+            </div>
+
+            <div class="step card pad-md" style="box-shadow:none;">
+              <div class="n">Шаг 3</div>
+              <div class="t">Оплачиваешь</div>
+              <p>Демо-оплата и статус. Дальше подключим реальный платёжный провайдер.</p>
+            </div>
+          </div>
+
+          <div style="margin-top: 16px; display:flex; gap: 10px; flex-wrap: wrap;">
+            <button class="btn primary" type="button">Перейти к лотам</button>
+            <button class="btn" type="button">Создать аккаунт</button>
+          </div>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <div style="display:flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center;">
+          <div>© Acuity-Auction · Design mock (HTML/CSS) · 2026</div>
+          <div style="display:flex; gap: 12px; flex-wrap: wrap;">
+            <a href="#" class="link" style="text-decoration-thickness: 1px;">Контакты</a>
+            <a href="#" class="link" style="text-decoration-thickness: 1px;">Юридическая информация</a>
+            <a href="#" class="link" style="text-decoration-thickness: 1px;">Политика конфиденциальности</a>
+          </div>
+        </div>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>
