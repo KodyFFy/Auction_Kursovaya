@@ -4,4 +4,4 @@ __pycache__
 .venv
 backend\pyproject.toml
 backend\uv.lock
-.python-version
+backend\.python-version
