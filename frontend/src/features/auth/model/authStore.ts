@@ -17,17 +17,27 @@ export const authUser = ref<AuthUser | null>(null)
 export const authHydrated = ref(false)
 
 function computeDemoToken(email: string) {
-  const e = String(email || '').trim().toLowerCase()
-  const kind = e.includes('admin') ? 'admin' : 'user'
+  const raw = String(email || '').trim().toLowerCase()
+  const kind = raw.includes('admin') ? 'admin' : 'user'
+
+  // Нормализация subject:
+  // - если это email, берём локальную часть до "@", чтобы совпадало с curl-примерами (user:demo-user)
+  // - если это не email, используем как есть
+  const subject = raw.includes('@') ? raw.split('@')[0] : raw
+
   // dev-bypass: если токен содержит "admin" -> backend может считать юзера админом
-  return `${kind}:${e || 'demo'}`
+  return `${kind}:${subject || 'demo'}`
 }
 
 function ensureTokenForUser(user: AuthUser) {
   try {
+    const desired = computeDemoToken(user.email)
     const existing = localStorage.getItem(TOKEN_KEY)
-    if (existing) return
-    localStorage.setItem(TOKEN_KEY, computeDemoToken(user.email))
+
+    // ВАЖНО: перезаписываем, если отличается — чтобы мигрировать старые токены вида user:email@domain
+    if (existing !== desired) {
+      localStorage.setItem(TOKEN_KEY, desired)
+    }
   } catch {
     // ignore localStorage errors (demo)
   }
@@ -52,7 +62,7 @@ export function hydrateAuth() {
     authUser.value = null
   }
 
-  // Если пользователь есть, но токена ещё нет — восстановим токен (для backend dev-bypass).
+  // Если пользователь есть — синхронизируем токен (для backend dev-bypass).
   if (authUser.value) ensureTokenForUser(authUser.value)
 }
 

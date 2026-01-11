@@ -12,6 +12,7 @@ from app.core.security import TokenUser
 from app.db.session import get_db
 from app.models.bid import Bid
 from app.models.lot import Lot
+from app.models.wallet import WalletTx
 from app.schemas.auction import PortfolioEntryOut
 
 router = APIRouter(prefix="/portfolio", tags=["portfolio"])
@@ -25,7 +26,6 @@ def _parse_iso(iso: str) -> Optional[datetime]:
     if not iso:
         return None
     try:
-        # seed_lots использует формат с "Z"
         return datetime.fromisoformat(iso.replace("Z", "+00:00"))
     except Exception:
         return None
@@ -45,7 +45,18 @@ async def get_portfolio(
     db: AsyncSession = Depends(get_db),
     me: TokenUser = Depends(get_current_user),
 ) -> List[PortfolioEntryOut]:
-    # Лоты, по которым у пользователя есть ставки
+    # 1) Собираем оплаты пользователя (PAYMENT) и делаем set по lotId
+    paid_lot_ids: set[str] = set()
+    r_pay = await db.execute(
+        select(WalletTx).where(WalletTx.user_id == me.sub, WalletTx.type == "PAYMENT")
+    )
+    for tx in r_pay.scalars().all():
+        meta = tx.meta or {}
+        lot_id = meta.get("lotId")
+        if lot_id:
+            paid_lot_ids.add(str(lot_id))
+
+    # 2) Лоты, по которым у пользователя есть ставки
     res = await db.execute(
         select(Lot)
         .join(Bid, Bid.lot_id == Lot.id)
@@ -57,7 +68,7 @@ async def get_portfolio(
     out: List[PortfolioEntryOut] = []
 
     for lot in lots:
-        # Моя максимальная ставка + время последнего обновления (ISO сравнивается корректно)
+        # Моя максимальная ставка + время последнего обновления
         r_my = await db.execute(
             select(
                 func.max(Bid.amount),
@@ -98,12 +109,11 @@ async def get_portfolio(
                 current_price=current_price,
                 bids_count=int(lot.bids_count or 0),
                 ends_at_iso=lot.ends_at_iso,
-                paid=False,  # позже привяжем к wallet-транзакциям
+                paid=(lot.id in paid_lot_ids),
                 est_resale=est_resale,
                 updated_at_iso=updated_iso,
             )
         )
 
-    # Сортировка по updatedAt (desc)
     out.sort(key=lambda x: x.updated_at_iso, reverse=True)
     return out

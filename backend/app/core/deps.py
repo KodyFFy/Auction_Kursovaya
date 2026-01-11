@@ -1,36 +1,22 @@
-from fastapi import Depends, HTTPException
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from __future__ import annotations
+
+from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
 
-from app.db.session import get_db
-from app.core.security import verify_bearer_token, TokenUser
-from app.models.user import User
-
-bearer = HTTPBearer(auto_error=False)
+from app.core.security import TokenUser, bearer_scheme, verify_bearer_token
+from app.db.session import get_db  # важно: экспортируем get_db из deps.py
 
 
 async def get_current_user(
-    creds: HTTPAuthorizationCredentials | None = Depends(bearer),
-    db: AsyncSession = Depends(get_db),
+    creds=Depends(bearer_scheme),
 ) -> TokenUser:
-    if creds is None or not creds.credentials:
-        raise HTTPException(status_code=401, detail="Missing bearer token")
+    # verify_bearer_token ожидает объект credentials (или None), а не строку
+    return verify_bearer_token(creds)
 
-    tu = await verify_bearer_token(creds.credentials)
 
-    # upsert пользователя в локальную БД (demo)
-    stmt = select(User).where(User.id == tu.sub)
-    res = await db.execute(stmt)
-    row = res.scalar_one_or_none()
-
-    if row is None:
-        row = User(id=tu.sub, email=tu.email, name=tu.name, is_admin=tu.is_admin)
-        db.add(row)
-    else:
-        row.email = tu.email
-        row.name = tu.name
-        row.is_admin = tu.is_admin
-
-    await db.commit()
-    return tu
+async def get_db_session(db: AsyncSession = Depends(get_db)) -> AsyncSession:
+    """
+    Опциональная “нормальная” зависимость для читаемости.
+    Можно использовать либо get_db (как yield), либо get_db_session.
+    """
+    return db

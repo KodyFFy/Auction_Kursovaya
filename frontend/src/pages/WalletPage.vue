@@ -100,13 +100,13 @@ const canPay = computed(() => {
 })
 
 function topUpQuick(amount: number) {
-  wallet.topUpDemo(amount, { note: 'Quick top-up (demo)' })
+  void wallet.topUpDemo(amount, { note: 'Quick top-up (demo)' })
 }
 
 function topUpFromInput() {
   const v = Math.floor(Number(topUpInput.value))
   if (!Number.isFinite(v) || v <= 0) return
-  wallet.topUpDemo(v, { note: 'Top-up from wallet page (demo)' })
+  void wallet.topUpDemo(v, { note: 'Top-up from wallet page (demo)' })
 }
 
 async function payDemo() {
@@ -114,9 +114,10 @@ async function payDemo() {
   if (!canPay.value) return
 
   if (payMethod.value === 'WALLET') {
-    const res = wallet.payFromWallet(finalPrice.value, { lotId: lotId.value, title: lotTitle.value })
+    payState.value = 'PROCESSING'
+    const res = await wallet.payFromWallet(finalPrice.value, { lotId: lotId.value, title: lotTitle.value })
     if (!res.ok) {
-      errorText.value = 'Недостаточно средств в кошельке. Пополни баланс и попробуй снова.'
+      errorText.value = res.error ?? 'Не удалось выполнить оплату.'
       payState.value = 'FAILED'
       return
     }
@@ -162,8 +163,8 @@ onMounted(() => {
         </h1>
 
         <p class="mt-1 text-[13px] text-[color:var(--muted)]">
-          <span v-if="isPaymentMode">Демо-покупка выигранного лота: приоритетный метод — внутренний кошелёк.</span>
-          <span v-else>Баланс, пополнение и история операций. Всё демо, без бэкенда.</span>
+          <span v-if="isPaymentMode">Демо-покупка выигранного лота: приоритетный метод — внутренний кошелёк (через API).</span>
+          <span v-else>Баланс, пополнение и история операций (backend `/api/v1/wallet`).</span>
         </p>
       </div>
 
@@ -192,7 +193,7 @@ onMounted(() => {
               {{ format(wallet.balance.value, currency) }}
             </div>
             <div class="mt-2 text-xs text-white/55">
-              В production баланс синхронизируется через API и события.
+              Демо: баланс синхронизируется через API.
             </div>
           </div>
 
@@ -208,7 +209,7 @@ onMounted(() => {
               <button class="aa-pill hover:bg-white/10 transition" @click="topUpQuick(5000)">+5000</button>
             </div>
             <div class="mt-2 text-xs text-white/55">
-              Демо: операции пишутся в localStorage.
+              Демо: операции пишутся в backend.
             </div>
           </div>
 
@@ -443,7 +444,7 @@ onMounted(() => {
             </div>
 
             <div class="text-xs text-white/50">
-              WALLET: списание мгновенно (demo). Остальные методы — заглушка платёжного провайдера.
+              WALLET: списание через backend API. Остальные методы — заглушка платёжного провайдера.
             </div>
           </div>
         </UICard>

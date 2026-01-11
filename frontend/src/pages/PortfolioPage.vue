@@ -363,7 +363,8 @@ const rtDotCls = computed(() => {
             </div>
 
             <!-- PnL -->
-            <div class="text-center font-semibold tabular-nums"
+            <div
+              class="text-center font-semibold tabular-nums"
               :class="calcPnL(e) >= 0 ? 'text-emerald-200/90' : 'text-rose-200/90'"
             >
               {{ format(calcPnL(e), e.currency || FALLBACK_CUR) }}
@@ -379,14 +380,25 @@ const rtDotCls = computed(() => {
 
             <!-- Actions -->
             <div class="text-right">
+              <!-- Если paid=true — показываем “Оплачено” -->
               <RouterLink
-                v-if="e.status === 'WON' && !e.paid"
+                v-if="e.paid"
+                :to="`/lots/${e.lotId}`"
+                class="aa-pill border-emerald-500/20 bg-emerald-500/10 text-emerald-200/90 hover:bg-emerald-500/15 transition"
+              >
+                Оплачено
+              </RouterLink>
+
+              <!-- Если выигран и не оплачен — “Оплатить” -->
+              <RouterLink
+                v-else-if="e.status === 'WON'"
                 :to="`/payment/${e.lotId}`"
                 class="aa-pill hover:bg-white/10 transition"
               >
                 Оплатить
               </RouterLink>
 
+              <!-- Иначе — “Открыть” -->
               <RouterLink
                 v-else
                 :to="`/lots/${e.lotId}`"
