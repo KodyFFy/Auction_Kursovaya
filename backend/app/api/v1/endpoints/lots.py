@@ -84,14 +84,23 @@ async def get_lot(lot_id: str, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/{lot_id}/bids", response_model=List[BidOut])
-async def list_bids(lot_id: str, db: AsyncSession = Depends(get_db), me: TokenUser = Depends(get_current_user)):
+async def list_bids(
+    lot_id: str,
+    db: AsyncSession = Depends(get_db),
+    me: TokenUser = Depends(get_current_user),
+):
     # Требуем авторизацию (как в реале). Если хочешь публично — уберём Depends(get_current_user)
     res_l = await db.execute(select(Lot).where(Lot.id == lot_id))
     lot = res_l.scalar_one_or_none()
     if not lot:
         raise HTTPException(status_code=404, detail="Lot not found")
 
-    res = await db.execute(select(Bid).where(Bid.lot_id == lot_id).order_by(Bid.created_at_iso.desc()).limit(200))
+    res = await db.execute(
+        select(Bid)
+        .where(Bid.lot_id == lot_id)
+        .order_by(Bid.created_at_iso.desc())
+        .limit(200)
+    )
     bids = res.scalars().all()
 
     out: List[BidOut] = []
@@ -129,7 +138,9 @@ async def place_bid(
 
     amount = float(body.amount)
     if amount <= lot.current_price:
-        raise HTTPException(status_code=400, detail="Bid must be greater than current price")
+        raise HTTPException(
+            status_code=400, detail="Bid must be greater than current price"
+        )
 
     # Создаём ставку
     bid_id = uuid.uuid4().hex

@@ -2,9 +2,15 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import pytz
 
 def _iso_in_minutes(m: int) -> str:
-    return (datetime.now(timezone.utc) + timedelta(minutes=m)).isoformat().replace("+00:00", "Z")
+
+    return (
+        (datetime.now(timezone.utc) + timedelta(minutes=m) + timedelta(hours=11))
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
 
 
 SEED_LOTS = [
@@ -70,6 +76,17 @@ SEED_LOTS = [
         "status": "ENDED",
         "currency": "РУБ",
         "current_price": 140,
+        "bids_count": 10,
+        "ends_at_iso": _iso_in_minutes(-15),
+        "images": [],
+    },
+    {
+        "id": "sku-234",
+        "title": "Лот (завершён): коллекционный постер TEST",
+        "category": "Art",
+        "status": "ACTIVE",
+        "currency": "РУБ",
+        "current_price": 28000,
         "bids_count": 10,
         "ends_at_iso": _iso_in_minutes(-15),
         "images": [],

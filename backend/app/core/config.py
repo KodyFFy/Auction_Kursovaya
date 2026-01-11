@@ -13,13 +13,17 @@ class Settings(BaseSettings):
 
     cors_origins: str = Field(default="http://localhost:5173", alias="CORS_ORIGINS")
 
-    database_url: str = Field(default="sqlite+aiosqlite:///./acuity.db", alias="DATABASE_URL")
+    database_url: str = Field(
+        default="sqlite+aiosqlite:///./acuity.db", alias="DATABASE_URL"
+    )
 
     # Auth / Keycloak
     auth_enabled: bool = Field(default=False, alias="AUTH_ENABLED")
     auth_dev_bypass: bool = Field(default=True, alias="AUTH_DEV_BYPASS")
 
-    keycloak_issuer: str = Field(default="http://localhost:8080/realms/acuity", alias="KEYCLOAK_ISSUER")
+    keycloak_issuer: str = Field(
+        default="http://localhost:8080/realms/acuity", alias="KEYCLOAK_ISSUER"
+    )
     keycloak_audience: str = Field(default="acuity-frontend", alias="KEYCLOAK_AUDIENCE")
     keycloak_jwks_url: str = Field(
         default="http://localhost:8080/realms/acuity/protocol/openid-connect/certs",
@@ -32,7 +36,9 @@ class Settings(BaseSettings):
 
     # Kafka
     enable_kafka: bool = Field(default=False, alias="ENABLE_KAFKA")
-    kafka_bootstrap_servers: str = Field(default="localhost:9092", alias="KAFKA_BOOTSTRAP_SERVERS")
+    kafka_bootstrap_servers: str = Field(
+        default="localhost:9092", alias="KAFKA_BOOTSTRAP_SERVERS"
+    )
     kafka_client_id: str = Field(default="acuity-auction-api", alias="KAFKA_CLIENT_ID")
 
     class Config:

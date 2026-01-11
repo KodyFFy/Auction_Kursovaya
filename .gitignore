@@ -5,3 +5,4 @@ __pycache__
 backend/pyproject.toml
 backend/uv.lock
 backend/.python-version
+*.zip

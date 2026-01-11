@@ -17,6 +17,4 @@ class Bid(Base):
     currency: Mapped[str] = mapped_column(String(8), nullable=False, default="РУБ")
     created_at_iso: Mapped[str] = mapped_column(String(64), nullable=False)
 
-    __table_args__ = (
-        Index("ix_bids_lot_created", "lot_id", "created_at_iso"),
-    )
+    __table_args__ = (Index("ix_bids_lot_created", "lot_id", "created_at_iso"),)

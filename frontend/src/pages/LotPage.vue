@@ -1,10 +1,9 @@
-<!-- src/pages/LotPage.vue -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 
-import type { Lot } from '../shared/types/auction'
-import { mockLots } from '../shared/mocks/lots'
+import type { Bid, Lot } from '../shared/types/auction'
+import { apiGetLot, apiListBids, apiPlaceBid } from '../shared/api/lots'
 
 import UICard from '../shared/ui/layout/UICard.vue'
 import UIBtn from '../shared/ui/UIBtn.vue'
@@ -16,14 +15,6 @@ import { useNow } from '../shared/composables/useNow'
 import { useRealtimeConnection } from '../shared/composables/useRealtimeConnection'
 import { useAuthSession } from '../features/auth/model/useAuthSession'
 
-type BidRow = {
-  id: string
-  atIso: string
-  bidder: string
-  amount: number
-  isMe: boolean
-}
-
 type Notice = {
   id: string
   tone: 'ok' | 'warn' | 'danger'
@@ -31,29 +22,27 @@ type Notice = {
 }
 
 const route = useRoute()
+const router = useRouter()
 const { format } = useMoney()
 const { now } = useNow()
 const { status: rtStatus, latencyMs } = useRealtimeConnection()
 const session = useAuthSession()
 
 const lot = ref<Lot | null>(null)
-const lotStatus = ref<'ACTIVE' | 'HOT' | 'ENDED'>('ACTIVE')
-
 const gallery = ref<string[]>([])
 const activeImg = ref(0)
 
-const bids = ref<BidRow[]>([])
+const bids = ref<Bid[]>([])
 const notices = ref<Notice[]>([])
 
+const loadingLot = ref(false)
+const loadingBids = ref(false)
+
 const bidAmount = ref('')
-
-/** Extra UI-only controls (demo) */
 const notifyOutbid = ref(true)
-const autoBidMax = ref('') // demo input
-const demoAvailable = ref(12_000) // demo "balance"
-const demoLotLimit = ref(25_000) // demo "limit"
 
-let simTimer: number | null = null
+let pollTimer: number | null = null
+const wasLeading = ref(false)
 
 function pushNotice(tone: Notice['tone'], text: string) {
   const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`
@@ -82,10 +71,12 @@ function hhmmssFromMs(ms: number): string {
   return `${pad2(h)}:${pad2(m)}:${pad2(s)}`
 }
 
+const currency = computed(() => lot.value?.currency ?? 'РУБ')
+const currentPrice = computed(() => lot.value?.currentPrice ?? 0)
+
 const isEnded = computed(() => {
   if (!lot.value) return true
-  const st = String((lot.value as any).status ?? lotStatus.value)
-  if (st === 'ENDED') return true
+  if (String(lot.value.status) === 'ENDED') return true
   const endMs = safeMs(lot.value.endsAtIso)
   if (!endMs) return true
   return endMs - now.value <= 0
@@ -108,9 +99,39 @@ const timeTone = computed(() => {
   return 'text-white/70'
 })
 
-const currency = computed(() => (lot.value as any)?.currency ?? 'USD')
+const bidsAsc = computed(() => bids.value) // держим уже по времени (старые -> новые)
 
-const currentPrice = computed(() => lot.value?.currentPrice ?? 0)
+const lastBid = computed(() => {
+  const arr = bidsAsc.value
+  return arr.length ? arr[arr.length - 1] : null
+})
+
+const myLastBid = computed(() => {
+  for (let i = bidsAsc.value.length - 1; i >= 0; i--) {
+    if (bidsAsc.value[i]?.isYou) return bidsAsc.value[i]
+  }
+  return null
+})
+
+const isLeading = computed(() => {
+  if (!lastBid.value) return false
+  return !!lastBid.value.isYou
+})
+
+const myStateLabel = computed(() => {
+  if (isEnded.value) return 'Аукцион завершён'
+  if (!session.user.value) return 'Войди, чтобы делать ставки'
+  if (!myLastBid.value) return 'Ты ещё не делал ставку'
+  return isLeading.value ? 'Ты лидируешь' : 'Тебя перебили'
+})
+
+const myStateTone = computed(() => {
+  if (isEnded.value) return 'text-rose-200/90'
+  if (!session.user.value) return 'text-white/70'
+  if (!myLastBid.value) return 'text-white/80'
+  return isLeading.value ? 'text-emerald-200/90' : 'text-amber-200/90'
+})
+
 const bidsCount = computed(() => lot.value?.bidsCount ?? bids.value.length)
 
 const minIncrement = computed(() => {
@@ -125,6 +146,7 @@ const minNextBid = computed(() => (currentPrice.value || 0) + minIncrement.value
 
 const bidHint = computed(() => {
   if (!lot.value) return ''
+  if (!session.user.value) return 'Авторизуйся, чтобы сделать ставку.'
   if (isEnded.value) return 'Аукцион завершён. Ставки недоступны.'
   return `Минимальная следующая ставка: ${format(minNextBid.value, currency.value)}`
 })
@@ -135,75 +157,74 @@ const rtDotCls = computed(() => {
   return 'aa-dot aa-dot-off'
 })
 
-const lastBid = computed(() => {
-  if (!bids.value.length) return null
-  return bids.value[bids.value.length - 1]
-})
-
-const myLastBid = computed(() => {
-  for (let i = bids.value.length - 1; i >= 0; i--) {
-    if (bids.value[i]?.isMe) return bids.value[i]
-  }
-  return null
-})
-
-const isLeading = computed(() => {
-  if (!lastBid.value) return false
-  return !!lastBid.value.isMe
-})
-
-const myStateLabel = computed(() => {
-  if (isEnded.value) return 'Аукцион завершён'
-  if (!myLastBid.value) return 'Ты ещё не делал ставку'
-  return isLeading.value ? 'Ты лидируешь' : 'Тебя перебили'
-})
-
-const myStateTone = computed(() => {
-  if (isEnded.value) return 'text-rose-200/90'
-  if (!myLastBid.value) return 'text-white/80'
-  return isLeading.value ? 'text-emerald-200/90' : 'text-amber-200/90'
-})
-
 function resetState() {
   lot.value = null
-  lotStatus.value = 'ACTIVE'
   gallery.value = []
   activeImg.value = 0
   bids.value = []
-  bidAmount.value = ''
   notices.value = []
-  autoBidMax.value = ''
+  bidAmount.value = ''
   notifyOutbid.value = true
+  wasLeading.value = false
 }
 
-function buildDemoGallery(l: Lot) {
-  const imgs = (l as any)?.images
-  if (Array.isArray(imgs) && imgs.length) {
-    gallery.value = imgs.map(String)
+function buildGallery(l: Lot) {
+  if (Array.isArray(l.images) && l.images.length) {
+    gallery.value = l.images.map(String)
   } else {
     gallery.value = ['demo-1', 'demo-2', 'demo-3', 'demo-4']
   }
   activeImg.value = 0
 }
 
-function seedDemoBids(l: Lot) {
-  const base = l.currentPrice ?? 0
-  const n = Math.max(6, Math.min(14, l.bidsCount ?? 8))
-  const out: BidRow[] = []
+function stopPoll() {
+  if (pollTimer) window.clearInterval(pollTimer)
+  pollTimer = null
+}
 
-  for (let i = 0; i < n; i++) {
-    const t = new Date(Date.now() - (n - i) * 70_000).toISOString()
-    const amount = Math.max(1, base - (n - i) * minIncrement.value + (i % 3) * 2)
-    out.push({
-      id: `seed-${l.id}-${i}`,
-      atIso: t,
-      bidder: i % 4 === 0 ? 'Bidder#A1' : i % 4 === 1 ? 'Bidder#B7' : i % 4 === 2 ? 'Bidder#C3' : 'Bidder#D9',
-      amount,
-      isMe: false,
-    })
+function formatDateTime(iso: string) {
+  const d = new Date(iso)
+  return Number.isFinite(d.getTime()) ? d.toLocaleString() : '—'
+}
+
+async function refreshBids(lotId: string) {
+  if (!session.user.value) {
+    bids.value = []
+    return
   }
 
-  bids.value = out
+  loadingBids.value = true
+  try {
+    const list = await apiListBids(lotId, 200, 0)
+    // Бэкенд отдаёт DESC, нам удобнее ASC для lastBid()
+    bids.value = list.slice().reverse()
+  } finally {
+    loadingBids.value = false
+  }
+}
+
+async function refreshAll(lotId: string) {
+  try {
+    const prevLeading = wasLeading.value
+
+    const [l, list] = await Promise.all([
+      apiGetLot(lotId),
+      session.user.value ? apiListBids(lotId, 200, 0) : Promise.resolve([] as Bid[]),
+    ])
+
+    lot.value = l
+    buildGallery(l)
+
+    bids.value = session.user.value ? list.slice().reverse() : []
+    wasLeading.value = !!(bids.value.length && bids.value[bids.value.length - 1]?.isYou)
+
+    if (session.user.value && notifyOutbid.value && prevLeading && !wasLeading.value) {
+      pushNotice('warn', 'Твою ставку перебили. Сделай новую ставку, чтобы вернуть лидерство.')
+    }
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : 'Ошибка обновления'
+    pushNotice('danger', msg)
+  }
 }
 
 function safeParseNum(v: string): number | null {
@@ -219,8 +240,15 @@ function setQuickBid(mult: number) {
   bidAmount.value = String(v)
 }
 
-function placeBid() {
+async function placeBid() {
   if (!lot.value) return
+
+  if (!session.user.value) {
+    pushNotice('danger', 'Нужна авторизация для ставки.')
+    router.push({ path: '/auth/login', query: { next: route.fullPath } })
+    return
+  }
+
   if (isEnded.value) {
     pushNotice('danger', 'Аукцион завершён. Нельзя сделать ставку.')
     return
@@ -236,120 +264,56 @@ function placeBid() {
     return
   }
 
-  // demo check: "available"
-  if (v > demoLotLimit.value) {
-    pushNotice('danger', 'Превышен лимит на лот (demo).')
-    return
-  }
-  if (v > demoAvailable.value) {
-    pushNotice('danger', 'Недостаточно средств (demo).')
-    return
-  }
+  try {
+    const b = await apiPlaceBid(lot.value.id, v)
 
-  const me = session.user.value?.email ? `you (${session.user.value.email})` : 'you'
-  const row: BidRow = {
-    id: `me-${Date.now()}`,
-    atIso: new Date().toISOString(),
-    bidder: me,
-    amount: v,
-    isMe: true,
-  }
-
-  bids.value = [...bids.value, row]
-  lot.value = {
-    ...lot.value,
-    currentPrice: v,
-    bidsCount: (lot.value.bidsCount ?? bids.value.length) + 1,
-  }
-
-  bidAmount.value = ''
-  pushNotice('ok', 'Ставка принята (demo).')
-}
-
-function maybeAutoBidOnOutbid(nextPrice: number) {
-  const max = safeParseNum(autoBidMax.value)
-  if (max === null) return
-  if (isEnded.value) return
-  if (nextPrice >= max) return
-
-  // В демо не делаем реального авто-биддинга (чтобы не “ломать” UX),
-  // но показываем подсказку, что автоставка настроена и может сработать.
-  pushNotice('ok', 'Автоставка активна (demo): при перебитии платформа может повысить твою ставку до заданного максимума.')
-}
-
-function simulateRealtime() {
-  if (!lot.value) return
-  if (isEnded.value) return
-
-  const last = bids.value[bids.value.length - 1]
-  const lastWasMe = !!last?.isMe
-  const rand = Math.random()
-
-  if (rand < 0.55) {
-    const inc = minIncrement.value + (Math.random() < 0.35 ? minIncrement.value : 0)
-    const next = Math.max(minNextBid.value, currentPrice.value + inc)
-
-    const row: BidRow = {
-      id: `rt-${Date.now()}`,
-      atIso: new Date().toISOString(),
-      bidder: `Bidder#${Math.floor(10 + Math.random() * 89)}`,
-      amount: next,
-      isMe: false,
-    }
-
-    bids.value = [...bids.value, row]
+    // Обновляем UI локально (быстро), затем подхватим поллом
+    bids.value = [...bids.value, { ...b, isYou: true }]
     lot.value = {
       ...lot.value,
-      currentPrice: next,
+      currentPrice: v,
       bidsCount: (lot.value.bidsCount ?? bids.value.length) + 1,
     }
 
-    if (lastWasMe && notifyOutbid.value) {
-      pushNotice('warn', 'Твою ставку перебили. Сделай новую ставку, чтобы вернуть лидерство.')
-      maybeAutoBidOnOutbid(next)
-    }
+    bidAmount.value = ''
+    wasLeading.value = true
+    pushNotice('ok', 'Ставка принята.')
+
+    // Мягкая синхронизация (на случай, если бэкенд добавит что-то ещё)
+    refreshAll(lot.value.id)
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : 'Не удалось сделать ставку'
+    pushNotice('danger', msg)
   }
 }
 
-function stopSim() {
-  if (simTimer) window.clearInterval(simTimer)
-  simTimer = null
-}
-
-function startSim() {
-  stopSim()
-  simTimer = window.setInterval(() => {
-    simulateRealtime()
-  }, 3800)
-}
-
-function loadLotById(idRaw: unknown) {
+async function loadLotById(idRaw: unknown) {
   resetState()
+
   const id = String(idRaw ?? '').trim()
-  const found = mockLots.find((l) => String(l.id) === id) ?? null
-  if (!found) {
+  if (!id) return
+
+  loadingLot.value = true
+  try {
+    const l = await apiGetLot(id)
+    lot.value = l
+    buildGallery(l)
+
+    // История ставок и поллинг — только для авторизованных (т.к. endpoint требует Bearer)
+    if (session.user.value) {
+      await refreshBids(id)
+      wasLeading.value = !!(bids.value.length && bids.value[bids.value.length - 1]?.isYou)
+
+      stopPoll()
+      pollTimer = window.setInterval(() => {
+        refreshAll(id)
+      }, 4000)
+    }
+  } catch {
     lot.value = null
-    return
+  } finally {
+    loadingLot.value = false
   }
-
-  lot.value = { ...found }
-
-  const st = String((found as any).status ?? 'ACTIVE')
-  lotStatus.value = st === 'HOT' || st === 'ENDED' ? (st as any) : 'ACTIVE'
-
-  buildDemoGallery(found)
-  seedDemoBids(found)
-
-  if ((lot.value as any).bidsCount == null) {
-    lot.value = { ...lot.value, bidsCount: bids.value.length }
-  }
-
-  startSim()
-}
-
-function formatDateTime(iso: string) {
-  const d = new Date(iso)
-  return Number.isFinite(d.getTime()) ? d.toLocaleString() : '—'
 }
 
 onMounted(() => {
@@ -359,12 +323,33 @@ onMounted(() => {
 watch(
   () => route.params.id,
   (id) => {
+    stopPoll()
     loadLotById(id)
   }
 )
 
+watch(
+  () => session.user.value,
+  (u) => {
+    // Если пользователь залогинился прямо на странице лота — включим bids и polling
+    if (lot.value?.id && u) {
+      refreshAll(lot.value.id)
+      stopPoll()
+      pollTimer = window.setInterval(() => {
+        refreshAll(lot.value!.id)
+      }, 4000)
+    }
+    // Если разлогинился — очищаем историю и выключаем polling
+    if (!u) {
+      stopPoll()
+      bids.value = []
+      wasLeading.value = false
+    }
+  }
+)
+
 onBeforeUnmount(() => {
-  stopSim()
+  stopPoll()
 })
 </script>
 
@@ -379,7 +364,8 @@ onBeforeUnmount(() => {
         </div>
 
         <h1 class="m-0 mt-1 text-[18px] font-semibold tracking-[-0.2px] truncate">
-          {{ lot?.title ?? 'Лот не найден' }}
+          <span v-if="loadingLot">Загрузка…</span>
+          <span v-else>{{ lot?.title ?? 'Лот не найден' }}</span>
         </h1>
 
         <p class="mt-1 text-[13px] text-[color:var(--muted)]">
@@ -395,10 +381,14 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <UICard v-if="!lot" padding="lg">
+    <UICard v-if="loadingLot" padding="lg">
+      <div class="text-sm text-white/70">Загружаем данные лота…</div>
+    </UICard>
+
+    <UICard v-else-if="!lot" padding="lg">
       <div class="text-sm text-white/85 font-semibold">Лот не найден</div>
       <div class="mt-2 text-sm text-white/60">
-        Возможно, ID неверный или данные ещё не загружены (demo).
+        Возможно, ID неверный или бэкенд недоступен.
       </div>
       <div class="mt-4">
         <RouterLink
@@ -433,25 +423,24 @@ onBeforeUnmount(() => {
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
                 <div class="text-xs text-white/60">
-                  {{ (lot as any).category ?? 'OTHER' }} · ID: {{ lot.id }}
+                  {{ lot.category }} · ID: {{ lot.id }}
                 </div>
                 <div class="mt-1 text-sm font-semibold text-white/90 truncate">
                   {{ lot.title }}
                 </div>
               </div>
 
-              <UIBadge :status="isEnded ? 'ENDED' : String((lot as any).status ?? lotStatus)" />
+              <UIBadge :status="isEnded ? 'ENDED' : lot.status" />
             </div>
 
             <div class="mt-4 grid gap-3 lg:grid-cols-[1fr_180px]">
               <div class="relative overflow-hidden rounded-[18px] border border-white/10 bg-gradient-to-br from-white/10 to-white/5 h-[260px]">
                 <div class="absolute -top-10 -right-10 h-40 w-40 rounded-full bg-emerald-500/12 blur-3xl"></div>
                 <div class="absolute left-3 bottom-3 aa-pill">
-                  {{ Array.isArray((lot as any).images) ? `Фото ${activeImg + 1}/${gallery.length}` : 'Демо-изображение' }}
+                  {{ `Фото ${activeImg + 1}/${gallery.length}` }}
                 </div>
                 <div class="absolute inset-0 grid place-items-center text-white/35 text-sm">
-                  <span v-if="Array.isArray((lot as any).images)">Image placeholder</span>
-                  <span v-else>Preview</span>
+                  Preview
                 </div>
               </div>
 
@@ -496,11 +485,11 @@ onBeforeUnmount(() => {
 
             <div class="mt-4">
               <div class="text-[13px] font-semibold text-white/80">Описание</div>
-              <div class="mt-2 text-[14px] leading-relaxed text-white/75">
-                Это демонстрационная карточка лота. В production здесь будут характеристики, документы, условия доставки/оплаты и история событий.
+              <div class="mt-2 text-[15px] leading-relaxed text-white/75">
+                Демонстрационная карточка лота. Сейчас лот грузится с backend API, а ставки — через отдельный endpoint.
               </div>
               <div class="mt-2 text-[14px] leading-relaxed text-white/65">
-                UI подготовлен под частые обновления: фиксированные блоки, табличные числа, предсказуемые размеры карточек и минимальные “скачки” при обновлении цены/ставок.
+                Следующий шаг после polling — WebSocket (обновление цены/ставок без интервалов).
               </div>
               <div class="mt-2 text-xs text-[color:var(--subtle)]">
                 Окончание: <span class="text-white/70">{{ formatDateTime(lot.endsAtIso) }}</span>
@@ -514,10 +503,9 @@ onBeforeUnmount(() => {
           <UICard padding="lg" class="h-full flex flex-col">
             <div class="flex items-center justify-between gap-2">
               <div class="text-[13px] font-semibold text-white/80">Сделать ставку</div>
-              <span class="aa-badge">live ui</span>
+              <span class="aa-badge">api</span>
             </div>
 
-            <!-- My state -->
             <div class="mt-3 aa-card p-4 shadow-none border-white/10 bg-white/5">
               <div class="flex items-start justify-between gap-2">
                 <div>
@@ -533,29 +521,12 @@ onBeforeUnmount(() => {
                 </div>
               </div>
 
-              <div class="mt-3 grid grid-cols-2 gap-3">
-                <div class="rounded-[14px] border border-white/10 bg-white/5 px-3 py-2">
-                  <div class="text-xs text-[color:var(--subtle)]">Твоя ставка</div>
-                  <div class="mt-1 text-sm font-semibold tabular-nums" :class="myLastBid ? 'text-white/90' : 'text-white/50'">
-                    {{ myLastBid ? format(myLastBid.amount, currency) : '—' }}
-                  </div>
-                </div>
-
-                <div class="rounded-[14px] border border-white/10 bg-white/5 px-3 py-2">
-                  <div class="text-xs text-[color:var(--subtle)]">Статус</div>
-                  <div class="mt-1 text-sm font-semibold" :class="isEnded ? 'text-rose-200/90' : 'text-white/85'">
-                    {{ isEnded ? 'ENDED' : String((lot as any).status ?? lotStatus) }}
-                  </div>
-                </div>
-              </div>
-
               <label class="mt-3 flex items-center gap-2 text-xs text-white/70 select-none">
                 <input v-model="notifyOutbid" type="checkbox" class="accent-emerald-500" />
                 Уведомлять о перебитии ставки
               </label>
             </div>
 
-            <!-- Bid form -->
             <div class="mt-3 aa-card p-4 shadow-none border-white/10 bg-white/5">
               <div class="flex items-start justify-between gap-2">
                 <div>
@@ -575,7 +546,7 @@ onBeforeUnmount(() => {
 
               <div class="mt-3 space-y-2">
                 <div class="text-xs text-[color:var(--subtle)]">Сумма ставки</div>
-                <UIInput v-model="bidAmount" :placeholder="String(minNextBid)" :disabled="isEnded" />
+                <UIInput v-model="bidAmount" :placeholder="String(minNextBid)" :disabled="isEnded || !session.user" />
 
                 <div class="text-xs text-[color:var(--subtle)]">
                   {{ bidHint }}
@@ -601,57 +572,12 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <!-- Financial / limits -->
-            <div class="mt-3 aa-card p-4 shadow-none border-white/10 bg-white/5">
-              <div class="text-[13px] font-semibold text-white/80">Финансы и лимиты (demo)</div>
-
-              <div class="mt-3 grid grid-cols-2 gap-3">
-                <div class="rounded-[14px] border border-white/10 bg-white/5 px-3 py-2">
-                  <div class="text-xs text-[color:var(--subtle)]">Доступно</div>
-                  <div class="mt-1 text-sm font-semibold tabular-nums text-white/90">
-                    {{ format(demoAvailable, currency) }}
-                  </div>
-                </div>
-
-                <div class="rounded-[14px] border border-white/10 bg-white/5 px-3 py-2">
-                  <div class="text-xs text-[color:var(--subtle)]">Лимит на лот</div>
-                  <div class="mt-1 text-sm font-semibold tabular-nums text-white/90">
-                    {{ format(demoLotLimit, currency) }}
-                  </div>
-                </div>
-              </div>
-
-              <div class="mt-3 text-xs text-[color:var(--subtle)]">
-                В production эти значения приходят из профиля/рисков и обновляются в real-time при изменении лимитов.
-              </div>
-            </div>
-
-            <!-- Auto-bid (max) -->
-            <div class="mt-3 aa-card p-4 shadow-none border-white/10 bg-white/5">
-              <div class="flex items-center justify-between gap-2">
-                <div class="text-[13px] font-semibold text-white/80">Автоставка (max)</div>
-                <span class="aa-badge">demo</span>
-              </div>
-
-              <div class="mt-3">
-                <div class="text-xs text-[color:var(--subtle)]">Максимальная ставка</div>
-                <div class="mt-2">
-                  <UIInput v-model="autoBidMax" :placeholder="String(minNextBid + minIncrement * 6)" :disabled="isEnded" />
-                </div>
-                <div class="mt-2 text-xs text-[color:var(--subtle)]">
-                  Если тебя перебьют — платформа может автоматически повышать твою ставку до этого значения.
-                </div>
-              </div>
-            </div>
-
-            <!-- Rules / footer inside card -->
             <div class="mt-3 rounded-[14px] border border-white/10 bg-white/5 px-4 py-3">
               <div class="text-xs text-white/60">
-                Правила (UI): шаг {{ format(minIncrement, currency) }}, комиссия 0% (demo), окончание через
-                <span class="font-semibold" :class="timeTone">{{ timeLeft }}</span>.
+                Ставки пишутся в БД через backend. Обновление истории: polling ~4s (временно).
               </div>
               <div class="mt-1 text-xs text-white/45">
-                В production: запрос на ставку + подтверждение через WebSocket-событие, обработка ошибок (insufficient funds / outbid / auction ended).
+                Следующий этап: WebSocket канал ставок и обновление без интервалов.
               </div>
             </div>
           </UICard>
@@ -662,10 +588,18 @@ onBeforeUnmount(() => {
       <UICard padding="lg">
         <div class="flex items-center justify-between gap-2">
           <div class="text-[13px] font-semibold text-white/80">История ставок</div>
-          <span class="aa-badge">real-time</span>
+          <span class="aa-badge">
+            <span v-if="!session.user">login required</span>
+            <span v-else-if="loadingBids">loading…</span>
+            <span v-else>api</span>
+          </span>
         </div>
 
-        <div class="mt-3 overflow-hidden rounded-[16px] border border-white/10">
+        <div v-if="!session.user" class="mt-3 text-sm text-white/60">
+          В этой версии endpoint ставок защищён Bearer-токеном. Войди, чтобы видеть историю и делать ставки.
+        </div>
+
+        <div v-else class="mt-3 overflow-hidden rounded-[16px] border border-white/10">
           <div class="grid grid-cols-[170px_1fr_180px_90px] bg-white/5 text-xs text-white/60 px-3 py-2">
             <div>Время</div>
             <div>Участник</div>
@@ -673,44 +607,44 @@ onBeforeUnmount(() => {
             <div class="text-right">Тип</div>
           </div>
 
-          <div class="h-[320px] lg:h-[380px] overflow-auto">
+          <div class="h-[320px] lg:h-[420px] overflow-auto">
             <div
-              v-for="b in bids.slice().reverse()"
+              v-for="b in bidsAsc.slice().reverse()"
               :key="b.id"
               class="grid grid-cols-[170px_1fr_180px_90px] px-3 py-3 text-sm border-t border-white/10 items-center"
             >
               <div class="text-xs text-white/60 tabular-nums">
-                {{ formatDateTime(b.atIso) }}
+                {{ formatDateTime(b.createdAtIso) }}
               </div>
 
               <div class="min-w-0">
-                <div class="text-sm font-semibold truncate" :class="b.isMe ? 'text-emerald-200/90' : 'text-white/85'">
-                  {{ b.bidder }}
+                <div class="text-sm font-semibold truncate" :class="b.isYou ? 'text-emerald-200/90' : 'text-white/85'">
+                  {{ b.userLabel }}
                 </div>
                 <div class="mt-1 text-xs text-[color:var(--muted)] truncate">
-                  {{ b.isMe ? 'Твоя ставка' : 'Внешний участник' }}
+                  {{ b.isYou ? 'Твоя ставка' : 'Внешний участник' }}
                 </div>
               </div>
 
               <div class="text-right text-sm font-semibold tabular-nums text-white/90">
-                {{ format(b.amount, currency) }}
+                {{ format(b.amount, b.currency) }}
               </div>
 
               <div class="text-right">
-                <span class="aa-pill" :class="b.isMe ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200/90' : ''">
-                  {{ b.isMe ? 'ME' : 'RT' }}
+                <span class="aa-pill" :class="b.isYou ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200/90' : ''">
+                  {{ b.isYou ? 'ME' : 'RT' }}
                 </span>
               </div>
             </div>
 
-            <div v-if="bids.length === 0" class="px-3 py-5 text-sm text-white/70">
+            <div v-if="bidsAsc.length === 0 && !loadingBids" class="px-3 py-5 text-sm text-white/70">
               История ставок пуста.
             </div>
           </div>
         </div>
 
         <div class="mt-3 text-xs text-[color:var(--subtle)]">
-          Широкая таблица уменьшает “давление” на контент, а скролл внутри блока помогает при частых обновлениях.
+          Сейчас “real-time” реализован polling-обновлением. WebSocket подключим следующим шагом.
         </div>
       </UICard>
     </template>
