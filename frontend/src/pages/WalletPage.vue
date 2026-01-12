@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 
 import UICard from '../shared/ui/layout/UICard.vue'
@@ -10,9 +10,9 @@ import { useMoney } from '../shared/composables/useMoney'
 import { useRealtimeConnection } from '../shared/composables/useRealtimeConnection'
 
 import { useWallet } from '../features/wallet/model/useWallet'
-
-import { mockLots } from '../shared/mocks/lots'
 import type { Lot } from '../shared/types/auction'
+import { apiGetLot } from '../shared/api/lots'
+import { ApiError } from '../shared/api/http'
 
 const route = useRoute()
 const { format } = useMoney()
@@ -20,17 +20,57 @@ const { status: rtStatus, latencyMs } = useRealtimeConnection()
 
 const wallet = useWallet()
 
-// ВАЖНО: читаем :id (и оставляем fallback на lotId на всякий случай)
-const lotId = computed(() => String(route.params.id ?? route.params.lotId ?? ''))
+// читаем :id (fallback на lotId на всякий случай)
+const lotId = computed(() => String(route.params.id ?? (route.params as any).lotId ?? ''))
 const isPaymentMode = computed(() => Boolean(lotId.value))
 
 // Валюта: приводим тип, чтобы не ловить TS-ошибки вида "string нельзя назначить 'РУБ'"
 const currency = computed(() => wallet.currency.value as any)
 
+// --- Payment lot loading (API вместо mockLots) ---
+const paymentLot = ref<Lot | null>(null)
+const paymentLotLoading = ref(false)
+const paymentLotError = ref<string | null>(null)
+
+async function loadPaymentLot() {
+  paymentLotError.value = null
+  paymentLot.value = null
+
+  if (!isPaymentMode.value) return
+  const id = lotId.value.trim()
+  if (!id) return
+
+  paymentLotLoading.value = true
+  try {
+    const l = await apiGetLot(id)
+    paymentLot.value = l
+  } catch (e) {
+    if (e instanceof ApiError) {
+      if (e.status === 404) {
+        paymentLotError.value = 'Лот не найден'
+      } else if (e.status === 401) {
+        paymentLotError.value = 'Нет доступа (нужна авторизация)'
+      } else {
+        paymentLotError.value = e.message || 'Не удалось загрузить лот'
+      }
+    } else if (e instanceof Error) {
+      paymentLotError.value = e.message
+    } else {
+      paymentLotError.value = 'Не удалось загрузить лот'
+    }
+  } finally {
+    paymentLotLoading.value = false
+  }
+}
+
+watch([isPaymentMode, lotId], () => {
+  void loadPaymentLot()
+})
+
+// Лот в режиме оплаты берём из API
 const lot = computed<Lot | null>(() => {
   if (!isPaymentMode.value) return null
-  const found = mockLots.find((l) => String((l as any).id) === lotId.value) as Lot | undefined
-  return found ?? null
+  return paymentLot.value
 })
 
 const lotTitle = computed(() => String((lot.value as any)?.title ?? 'Лот'))
@@ -67,9 +107,12 @@ const rtDotCls = computed(() => {
 })
 
 const payStatePill = computed(() => {
-  if (payState.value === 'PAID') return { cls: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200/90', text: 'PAID' }
-  if (payState.value === 'PROCESSING') return { cls: 'border-amber-500/25 bg-amber-500/10 text-amber-200/90', text: 'PROCESSING' }
-  if (payState.value === 'FAILED') return { cls: 'border-rose-500/20 bg-rose-500/10 text-rose-200/90', text: 'FAILED' }
+  if (payState.value === 'PAID')
+    return { cls: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200/90', text: 'PAID' }
+  if (payState.value === 'PROCESSING')
+    return { cls: 'border-amber-500/25 bg-amber-500/10 text-amber-200/90', text: 'PROCESSING' }
+  if (payState.value === 'FAILED')
+    return { cls: 'border-rose-500/20 bg-rose-500/10 text-rose-200/90', text: 'FAILED' }
   return { cls: 'border-white/10 bg-white/5 text-white/70', text: 'UNPAID' }
 })
 
@@ -83,6 +126,7 @@ const lotStatusPill = computed(() => {
 const canPay = computed(() => {
   if (!isPaymentMode.value) return false
   if (!lot.value) return false
+  if (paymentLotLoading.value) return false
   if (payState.value === 'PROCESSING' || payState.value === 'PAID') return false
   if (!acceptTerms.value) return false
 
@@ -100,28 +144,46 @@ const canPay = computed(() => {
 })
 
 function topUpQuick(amount: number) {
-  void wallet.topUpDemo(amount, { note: 'Quick top-up (demo)' })
+  wallet.topUpDemo(amount, { note: 'Quick top-up (demo)' })
 }
 
 function topUpFromInput() {
   const v = Math.floor(Number(topUpInput.value))
   if (!Number.isFinite(v) || v <= 0) return
-  void wallet.topUpDemo(v, { note: 'Top-up from wallet page (demo)' })
+  wallet.topUpDemo(v, { note: 'Top-up from wallet page (demo)' })
 }
 
+/**
+ * Фикс UI: если payFromWallet вернул ok=false, но баланс реально уменьшился,
+ * считаем оплату успешной (закрывает кейс "ошибка, но списание прошло").
+ */
 async function payDemo() {
   errorText.value = null
   if (!canPay.value) return
 
   if (payMethod.value === 'WALLET') {
-    payState.value = 'PROCESSING'
-    const res = await wallet.payFromWallet(finalPrice.value, { lotId: lotId.value, title: lotTitle.value })
-    if (!res.ok) {
-      errorText.value = res.error ?? 'Не удалось выполнить оплату.'
+    const amount = finalPrice.value
+    const before = Number(wallet.balance.value ?? 0)
+
+    let res: { ok: true; error?: undefined } | { ok: false; error: string }
+    try {
+      res = await wallet.payFromWallet(amount, { lotId: lotId.value, title: lotTitle.value })
+    } catch (e) {
+      res = { ok: false, error: e instanceof Error ? e.message : 'Payment failed' }
+    }
+
+    const after = Number(wallet.balance.value ?? 0)
+    const eps = 0.000001
+    const deducted = Number.isFinite(before) && Number.isFinite(after) && after <= before - amount + eps
+
+    if (!res.ok && !deducted) {
+      errorText.value = 'Недостаточно средств в кошельке. Пополни баланс и попробуй снова.'
       payState.value = 'FAILED'
       return
     }
+
     payState.value = 'PAID'
+    errorText.value = null
     return
   }
 
@@ -137,6 +199,7 @@ function resetPay() {
 
 onMounted(() => {
   payMethod.value = 'WALLET'
+  void loadPaymentLot()
 })
 </script>
 
@@ -146,12 +209,16 @@ onMounted(() => {
       <div class="min-w-0">
         <div class="text-xs text-white/50">
           <template v-if="isPaymentMode">
-            <RouterLink to="/portfolio" class="text-white/60 hover:text-white/85 underline underline-offset-4">Портфель</RouterLink>
+            <RouterLink to="/portfolio" class="text-white/60 hover:text-white/85 underline underline-offset-4"
+              >Портфель</RouterLink
+            >
             <span class="text-white/35"> / </span>
             <span class="text-white/70">Оплата</span>
           </template>
           <template v-else>
-            <RouterLink to="/cabinet" class="text-white/60 hover:text-white/85 underline underline-offset-4">Кабинет</RouterLink>
+            <RouterLink to="/cabinet" class="text-white/60 hover:text-white/85 underline underline-offset-4"
+              >Кабинет</RouterLink
+            >
             <span class="text-white/35"> / </span>
             <span class="text-white/70">Кошелёк</span>
           </template>
@@ -163,8 +230,8 @@ onMounted(() => {
         </h1>
 
         <p class="mt-1 text-[13px] text-[color:var(--muted)]">
-          <span v-if="isPaymentMode">Демо-покупка выигранного лота: приоритетный метод — внутренний кошелёк (через API).</span>
-          <span v-else>Баланс, пополнение и история операций (backend `/api/v1/wallet`).</span>
+          <span v-if="isPaymentMode">Оплата выигранного лота: лот подгружается из API.</span>
+          <span v-else>Баланс, пополнение и история операций.</span>
         </p>
       </div>
 
@@ -192,9 +259,7 @@ onMounted(() => {
             <div class="mt-1 text-[22px] font-semibold tabular-nums text-emerald-200/90">
               {{ format(wallet.balance.value, currency) }}
             </div>
-            <div class="mt-2 text-xs text-white/55">
-              Демо: баланс синхронизируется через API.
-            </div>
+            <div class="mt-2 text-xs text-white/55">В production баланс синхронизируется через API и события.</div>
           </div>
 
           <span class="aa-pill text-xs border-white/10 bg-white/5 text-white/70">wallet v1</span>
@@ -208,9 +273,7 @@ onMounted(() => {
               <button class="aa-pill hover:bg-white/10 transition" @click="topUpQuick(1000)">+1000</button>
               <button class="aa-pill hover:bg-white/10 transition" @click="topUpQuick(5000)">+5000</button>
             </div>
-            <div class="mt-2 text-xs text-white/55">
-              Демо: операции пишутся в backend.
-            </div>
+            <div class="mt-2 text-xs text-white/55">Демо: операции пишутся в localStorage.</div>
           </div>
 
           <div class="rounded-[16px] border border-white/10 bg-white/5 p-3">
@@ -232,9 +295,7 @@ onMounted(() => {
       <UICard padding="lg">
         <div class="flex items-center justify-between">
           <div class="text-[13px] font-semibold text-white/85">История операций</div>
-          <span class="aa-pill text-xs border-white/10 bg-white/5 text-white/70">
-            {{ wallet.txs.value.length }}
-          </span>
+          <span class="aa-pill text-xs border-white/10 bg-white/5 text-white/70">{{ wallet.txs.value.length }}</span>
         </div>
 
         <div v-if="wallet.txs.value.length === 0" class="mt-3 text-sm text-white/60">
@@ -263,7 +324,8 @@ onMounted(() => {
                 <span v-else>{{ tx.meta?.note ?? '—' }}</span>
               </div>
               <div class="mt-1 text-xs text-white/50 truncate">
-                {{ new Date(tx.createdAtIso).toLocaleString() }} <span v-if="tx.meta?.lotId">· lot: {{ tx.meta.lotId }}</span>
+                {{ new Date(tx.createdAtIso).toLocaleString() }}
+                <span v-if="tx.meta?.lotId">· lot: {{ tx.meta.lotId }}</span>
               </div>
             </div>
 
@@ -284,10 +346,16 @@ onMounted(() => {
 
     <!-- PAYMENT MODE -->
     <div v-else class="grid gap-3 lg:grid-cols-[1.2fr_0.8fr]">
-      <UICard v-if="!lot" padding="lg">
-        <div class="text-sm text-white/80 font-semibold">Лот не найден</div>
+      <UICard v-if="paymentLotLoading" padding="lg">
+        <div class="text-sm text-white/80 font-semibold">Загрузка лота…</div>
+        <div class="mt-2 text-sm text-white/60">ID: {{ lotId }}</div>
+      </UICard>
+
+      <UICard v-else-if="paymentLotError || !lot" padding="lg">
+        <div class="text-sm text-white/80 font-semibold">{{ paymentLotError ?? 'Лот не найден' }}</div>
         <div class="mt-2 text-sm text-white/60">Вернись в портфель и выбери корректный лот.</div>
-        <div class="mt-3">
+        <div class="mt-3 flex gap-2 flex-wrap">
+          <button class="aa-pill hover:bg-white/10 transition" @click="loadPaymentLot">Повторить загрузку</button>
           <RouterLink to="/portfolio" class="aa-pill hover:bg-white/10 transition">Вернуться в портфель</RouterLink>
         </div>
       </UICard>
@@ -296,9 +364,7 @@ onMounted(() => {
         <UICard padding="lg">
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
-              <div class="text-xs text-white/50">
-                {{ lotCategory }} · ID: {{ lotId }}
-              </div>
+              <div class="text-xs text-white/50">{{ lotCategory }} · ID: {{ lotId }}</div>
               <div class="mt-1 text-[16px] font-semibold text-white/90 whitespace-normal break-words leading-snug">
                 {{ lotTitle }}
               </div>
@@ -311,9 +377,7 @@ onMounted(() => {
               </div>
             </div>
 
-            <div class="aa-pill text-xs" :class="payStatePill.cls">
-              {{ payStatePill.text }}
-            </div>
+            <div class="aa-pill text-xs" :class="payStatePill.cls">{{ payStatePill.text }}</div>
           </div>
 
           <div class="mt-4 grid gap-3 md:grid-cols-[1fr_1fr]">
@@ -322,9 +386,7 @@ onMounted(() => {
               <div class="mt-1 text-[18px] font-semibold tabular-nums text-emerald-200/90">
                 {{ format(finalPrice, currency) }}
               </div>
-              <div class="mt-2 text-xs text-white/55">
-                Демо: итог = текущая цена.
-              </div>
+              <div class="mt-2 text-xs text-white/55">Итог = текущая цена лота.</div>
             </div>
 
             <div class="rounded-[16px] border border-white/10 bg-white/5 p-3">
@@ -332,9 +394,7 @@ onMounted(() => {
               <div class="mt-1 text-[18px] font-semibold tabular-nums text-white/90">
                 {{ format(wallet.balance.value, currency) }}
               </div>
-              <div class="mt-2 text-xs text-white/55">
-                Если средств не хватает — пополни баланс справа.
-              </div>
+              <div class="mt-2 text-xs text-white/55">Если средств не хватает — пополни баланс справа.</div>
             </div>
           </div>
         </UICard>
@@ -409,18 +469,14 @@ onMounted(() => {
                 <div class="mt-2">
                   <UIInput v-model="receiptEmail" placeholder="name@example.com" />
                 </div>
-                <div class="mt-2 text-xs text-white/55">
-                  Демо-валидация: должен содержать “@” и “.”.
-                </div>
+                <div class="mt-2 text-xs text-white/55">Демо-валидация: должен содержать “@” и “.”.</div>
               </div>
             </div>
 
             <div class="rounded-[16px] border border-white/10 bg-white/5 p-3">
               <label class="flex items-start gap-3">
                 <input type="checkbox" v-model="acceptTerms" class="mt-1 h-4 w-4 accent-emerald-500" />
-                <span class="text-sm text-white/70">
-                  Подтверждаю оплату (демо). В production тут будут условия и оферта.
-                </span>
+                <span class="text-sm text-white/70">Подтверждаю оплату (демо). В production тут будут условия и оферта.</span>
               </label>
             </div>
 
@@ -438,13 +494,11 @@ onMounted(() => {
                 Сбросить статус (demo)
               </UIBtn>
 
-              <RouterLink to="/portfolio" class="aa-pill text-center hover:bg-white/10 transition">
-                Вернуться в портфель
-              </RouterLink>
+              <RouterLink to="/portfolio" class="aa-pill text-center hover:bg-white/10 transition">Вернуться в портфель</RouterLink>
             </div>
 
             <div class="text-xs text-white/50">
-              WALLET: списание через backend API. Остальные методы — заглушка платёжного провайдера.
+              WALLET: списание мгновенно (demo). Остальные методы — заглушка платёжного провайдера.
             </div>
           </div>
         </UICard>
@@ -452,3 +506,4 @@ onMounted(() => {
     </div>
   </section>
 </template>
+

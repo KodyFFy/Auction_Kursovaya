@@ -71,6 +71,15 @@ function hhmmssFromMs(ms: number): string {
   return `${pad2(h)}:${pad2(m)}:${pad2(s)}`
 }
 
+function normalizeImgUrl(raw: unknown): string {
+  const u = String(raw ?? '').trim()
+  if (!u) return ''
+  if (u.startsWith('http://') || u.startsWith('https://')) return u
+  if (u.startsWith('/')) return u
+  if (u.startsWith('data:') || u.startsWith('blob:')) return u
+  return ''
+}
+
 const currency = computed(() => lot.value?.currency ?? 'РУБ')
 const currentPrice = computed(() => lot.value?.currentPrice ?? 0)
 
@@ -157,6 +166,11 @@ const rtDotCls = computed(() => {
   return 'aa-dot aa-dot-off'
 })
 
+const activeImageUrl = computed(() => {
+  const u = gallery.value[activeImg.value] ?? ''
+  return normalizeImgUrl(u)
+})
+
 function resetState() {
   lot.value = null
   gallery.value = []
@@ -169,11 +183,8 @@ function resetState() {
 }
 
 function buildGallery(l: Lot) {
-  if (Array.isArray(l.images) && l.images.length) {
-    gallery.value = l.images.map(String)
-  } else {
-    gallery.value = ['demo-1', 'demo-2', 'demo-3', 'demo-4']
-  }
+  const list = Array.isArray(l.images) ? l.images.map((x) => normalizeImgUrl(x)).filter(Boolean) : []
+  gallery.value = list
   activeImg.value = 0
 }
 
@@ -436,24 +447,44 @@ onBeforeUnmount(() => {
             <div class="mt-4 grid gap-3 lg:grid-cols-[1fr_180px]">
               <div class="relative overflow-hidden rounded-[18px] border border-white/10 bg-gradient-to-br from-white/10 to-white/5 h-[260px]">
                 <div class="absolute -top-10 -right-10 h-40 w-40 rounded-full bg-emerald-500/12 blur-3xl"></div>
+
                 <div class="absolute left-3 bottom-3 aa-pill">
-                  {{ `Фото ${activeImg + 1}/${gallery.length}` }}
+                  <span v-if="gallery.length">{{ `Фото ${activeImg + 1}/${gallery.length}` }}</span>
+                  <span v-else>Нет фото</span>
                 </div>
-                <div class="absolute inset-0 grid place-items-center text-white/35 text-sm">
+
+                <img
+                  v-if="activeImageUrl"
+                  :src="activeImageUrl"
+                  alt=""
+                  class="absolute inset-0 h-full w-full object-cover"
+                />
+
+                <div v-else class="absolute inset-0 grid place-items-center text-white/35 text-sm">
                   Preview
                 </div>
+
+                <div class="absolute inset-0 bg-black/10"></div>
               </div>
 
               <div class="grid grid-cols-4 lg:grid-cols-1 gap-2">
                 <button
-                  v-for="(_, idx) in gallery"
+                  v-for="(u, idx) in (gallery.length ? gallery : ['','','',''])"
                   :key="`thumb-${idx}`"
                   type="button"
                   class="rounded-[14px] border bg-white/5 hover:bg-white/10 transition overflow-hidden h-[60px]"
                   :class="idx === activeImg ? 'border-white/25' : 'border-white/10'"
+                  :disabled="!gallery.length"
                   @click="activeImg = idx"
                 >
-                  <div class="h-full w-full bg-gradient-to-br from-white/10 to-white/5 grid place-items-center text-xs text-white/40">
+                  <img
+                    v-if="gallery.length && normalizeImgUrl(u)"
+                    :src="normalizeImgUrl(u)"
+                    alt=""
+                    class="h-full w-full object-cover"
+                    loading="lazy"
+                  />
+                  <div v-else class="h-full w-full bg-gradient-to-br from-white/10 to-white/5 grid place-items-center text-xs text-white/40">
                     {{ idx + 1 }}
                   </div>
                 </button>

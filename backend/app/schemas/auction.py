@@ -5,7 +5,8 @@ from typing import List, Literal
 from pydantic import BaseModel, ConfigDict, Field, condecimal
 
 # Держим значения совместимыми с фронтом (src/shared/types/auction.ts)
-Currency = Literal["РУБ"]  # пока только RUB/РУБ, расширим позже
+# Валюта в БД хранится строкой, поэтому можно расширять список без миграций.
+Currency = Literal["РУБ", "RUB", "USD", "EUR"]
 LotStatus = Literal["ACTIVE", "HOT", "ENDED"]
 LotCategory = Literal[
     "Electronics",

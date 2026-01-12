@@ -14,6 +14,19 @@ async def get_current_user(
     return verify_bearer_token(creds)
 
 
+async def require_admin(me: TokenUser = Depends(get_current_user)) -> TokenUser:
+    """Требует, чтобы пользователь был администратором (dev-bypass правило)."""
+
+    if not bool(getattr(me, "is_admin", False)):
+        from fastapi import HTTPException, status
+
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin only",
+        )
+    return me
+
+
 async def get_db_session(db: AsyncSession = Depends(get_db)) -> AsyncSession:
     """
     Опциональная “нормальная” зависимость для читаемости.
