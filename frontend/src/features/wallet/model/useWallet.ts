@@ -1,149 +1,150 @@
+// src/features/wallet/model/useWallet.ts
 import { computed, ref } from 'vue'
+import type { WalletSummary, WalletTx } from '../../../shared/api/wallet'
+import { apiGetWallet, apiWalletPay, apiWalletTopupDemo } from '../../../shared/api/wallet'
+import { ApiError } from '../../../shared/api/http'
 
-export type WalletCurrency = 'РУБ'
-export type WalletTxType = 'TOPUP' | 'PAYMENT' | 'REFUND'
+type TopUpOpts = { note?: string }
+type PayOpts = { lotId?: string; title?: string }
 
-export type WalletTx = {
-  id: string
-  type: WalletTxType
-  amount: number // всегда положительное число, знак определяется type
-  currency: WalletCurrency
-  createdAtIso: string
-  meta?: {
-    lotId?: string
-    title?: string
-    note?: string
-  }
+const hydrated = ref(false)
+const loading = ref(false)
+const error = ref<string | null>(null)
+
+const balance = ref(0)
+const currency = ref<string>('РУБ')
+const updatedAtIso = ref<string>('')
+
+const txs = ref<WalletTx[]>([])
+
+// Гард от гонок: последняя операция должна побеждать
+let opSeq = 0
+
+let inFlight: Promise<void> | null = null
+
+function applyWalletPayload(p: WalletSummary) {
+  balance.value = Number(p.balance ?? 0)
+  currency.value = String(p.currency ?? 'РУБ')
+  updatedAtIso.value = String(p.updatedAtIso ?? '')
+  txs.value = Array.isArray(p.txs) ? p.txs : []
 }
 
-type WalletPersisted = {
-  balance: number
-  currency: WalletCurrency
-  txs: WalletTx[]
-  updatedAtIso: string
+function errMsg(e: unknown, fallback: string) {
+  return e instanceof ApiError ? e.message : e instanceof Error ? e.message : fallback
 }
 
-const KEY = 'acuity:wallet:v1'
+async function refresh(limit = 20) {
+  if (inFlight) return inFlight
 
-// singleton state
-const _hydrated = ref(false)
-const _currency = ref<WalletCurrency>('РУБ')
-const _balance = ref<number>(12500) // демо-старт
-const _txs = ref<WalletTx[]>([])
+  const mySeq = ++opSeq
 
-function nowIso() {
-  return new Date().toISOString()
+  inFlight = (async () => {
+    loading.value = true
+    error.value = null
+    try {
+      const data = await apiGetWallet(limit, 0)
+      // Если после старта refresh была более новая операция (pay/topup), не перетираем состояние
+      if (mySeq === opSeq) {
+        applyWalletPayload(data)
+        hydrated.value = true
+      }
+    } catch (e) {
+      if (mySeq === opSeq) {
+        error.value = errMsg(e, 'Wallet: неизвестная ошибка')
+      }
+    } finally {
+      if (mySeq === opSeq) loading.value = false
+    }
+  })().finally(() => {
+    inFlight = null
+  })
+
+  return inFlight
 }
 
-function uid(prefix = 'tx') {
-  return `${prefix}_${Math.random().toString(16).slice(2)}_${Date.now().toString(16)}`
-}
+async function topUpDemo(amount: number, opts?: TopUpOpts) {
+  const mySeq = ++opSeq
 
-function hydrateOnce() {
-  if (_hydrated.value) return
-  _hydrated.value = true
-
-  const raw = localStorage.getItem(KEY)
-  if (!raw) return
-
+  loading.value = true
+  error.value = null
   try {
-    const parsed = JSON.parse(raw) as WalletPersisted
-    if (typeof parsed.balance === 'number' && Number.isFinite(parsed.balance)) _balance.value = Math.max(0, parsed.balance)
-    if (parsed.currency === 'РУБ') _currency.value = 'РУБ'
-    if (Array.isArray(parsed.txs)) _txs.value = parsed.txs.slice(0, 200)
-  } catch {
-    // ignore corrupted storage
+    const data = await apiWalletTopupDemo(amount, opts?.note ?? null)
+    if (mySeq === opSeq) {
+      applyWalletPayload(data)
+      hydrated.value = true
+    }
+    return { ok: true as const }
+  } catch (e) {
+    if (mySeq === opSeq) {
+      error.value = errMsg(e, 'Top-up: неизвестная ошибка')
+    }
+    return { ok: false as const, error: error.value ?? 'Top-up error' }
+  } finally {
+    if (mySeq === opSeq) loading.value = false
   }
 }
 
-function persist() {
-  const payload: WalletPersisted = {
-    balance: _balance.value,
-    currency: _currency.value,
-    txs: _txs.value.slice(0, 200),
-    updatedAtIso: nowIso(),
-  }
-  localStorage.setItem(KEY, JSON.stringify(payload))
+/**
+ * Сброс (demo): только локально, затем подтягиваем актуальное из backend.
+ */
+function resetWalletDemo() {
+  const mySeq = ++opSeq
+  balance.value = 0
+  currency.value = 'РУБ'
+  updatedAtIso.value = new Date().toISOString()
+  txs.value = []
+  hydrated.value = false
+  error.value = null
+  if (mySeq === opSeq) void refresh(20)
 }
 
-function pushTx(tx: WalletTx) {
-  _txs.value = [tx, ..._txs.value].slice(0, 200)
-  persist()
+function mapPayError(msg: string) {
+  if (msg === 'insufficient_funds') return 'Недостаточно средств в кошельке. Пополни баланс и попробуй снова.'
+  if (msg === 'amount_must_be_positive') return 'Некорректная сумма.'
+  return msg
+}
+
+async function payFromWallet(amount: number, opts?: PayOpts) {
+  const mySeq = ++opSeq
+
+  loading.value = true
+  error.value = null
+  try {
+    const data = await apiWalletPay(amount, opts?.lotId ?? null, opts?.title ?? null)
+    if (mySeq === opSeq) {
+      applyWalletPayload(data)
+      hydrated.value = true
+    }
+    return { ok: true as const }
+  } catch (e) {
+    const raw = errMsg(e, 'Payment: неизвестная ошибка')
+    const msg = mapPayError(raw)
+    if (mySeq === opSeq) error.value = msg
+    return { ok: false as const, error: msg }
+  } finally {
+    if (mySeq === opSeq) loading.value = false
+  }
 }
 
 export function useWallet() {
-  hydrateOnce()
-
-  const currency = computed(() => _currency.value)
-  const balance = computed(() => _balance.value)
-  const txs = computed(() => _txs.value)
-
-  function topUpDemo(amount: number, meta?: WalletTx['meta']) {
-    const v = Math.floor(amount)
-    if (!Number.isFinite(v) || v <= 0) return
-
-    _balance.value = Math.max(0, _balance.value + v)
-    pushTx({
-      id: uid('topup'),
-      type: 'TOPUP',
-      amount: v,
-      currency: _currency.value,
-      createdAtIso: nowIso(),
-      meta,
-    })
+  // Автоподгрузка при первом использовании
+  if (!hydrated.value && !inFlight) {
+    void refresh(20)
   }
-
-  function refundDemo(amount: number, meta?: WalletTx['meta']) {
-    const v = Math.floor(amount)
-    if (!Number.isFinite(v) || v <= 0) return
-
-    _balance.value = Math.max(0, _balance.value + v)
-    pushTx({
-      id: uid('refund'),
-      type: 'REFUND',
-      amount: v,
-      currency: _currency.value,
-      createdAtIso: nowIso(),
-      meta,
-    })
-  }
-
-  function payFromWallet(amount: number, meta?: WalletTx['meta']): { ok: true } | { ok: false; reason: 'INSUFFICIENT_FUNDS' } {
-    const v = Math.floor(amount)
-    if (!Number.isFinite(v) || v <= 0) return { ok: true } // не блокируем UI на мелочах
-
-    if (_balance.value < v) return { ok: false, reason: 'INSUFFICIENT_FUNDS' }
-
-    _balance.value = Math.max(0, _balance.value - v)
-    pushTx({
-      id: uid('pay'),
-      type: 'PAYMENT',
-      amount: v,
-      currency: _currency.value,
-      createdAtIso: nowIso(),
-      meta,
-    })
-    return { ok: true }
-  }
-
-  function resetWalletDemo() {
-    _currency.value = 'РУБ'
-    _balance.value = 12500
-    _txs.value = []
-    persist()
-  }
-
-  const lastActivityIso = computed(() => _txs.value[0]?.createdAtIso ?? null)
 
   return {
-    currency,
-    balance,
-    txs,
-    lastActivityIso,
+    hydrated: computed(() => hydrated.value),
+    loading: computed(() => loading.value),
+    error: computed(() => error.value),
 
+    balance,
+    currency,
+    updatedAtIso,
+    txs,
+
+    refresh,
     topUpDemo,
-    refundDemo,
-    payFromWallet,
     resetWalletDemo,
+    payFromWallet,
   }
 }

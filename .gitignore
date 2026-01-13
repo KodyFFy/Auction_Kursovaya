@@ -1,2 +1,8 @@
 .vscode
 node_modules
+__pycache__
+.venv
+backend/pyproject.toml
+backend/uv.lock
+backend/.python-version
+*.zip

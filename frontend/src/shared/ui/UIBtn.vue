@@ -2,6 +2,8 @@
 import { computed } from 'vue'
 import { tw } from './tw'
 
+defineOptions({ inheritAttrs: false })
+
 type Variant = 'primary' | 'ghost' | 'danger' | 'outline'
 type Size = 'sm' | 'md'
 
@@ -37,12 +39,23 @@ const cls = computed(() => [
 </script>
 
 <template>
-  <a v-if="as === 'a'" :href="href" :class="cls" :aria-disabled="disabled || loading">
+  <a
+    v-if="as === 'a'"
+    v-bind="$attrs"
+    :href="href"
+    :class="cls"
+    :aria-disabled="disabled || loading"
+  >
     <span v-if="loading" class="h-4 w-4 rounded-full border border-white/40 border-t-transparent animate-spin"></span>
     <slot />
   </a>
 
-  <button v-else :class="cls" :disabled="disabled || loading">
+  <button
+    v-else
+    v-bind="$attrs"
+    :class="cls"
+    :disabled="disabled || loading"
+  >
     <span v-if="loading" class="h-4 w-4 rounded-full border border-white/40 border-t-transparent animate-spin"></span>
     <slot />
   </button>
